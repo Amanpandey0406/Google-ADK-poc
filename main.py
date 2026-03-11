@@ -3,9 +3,12 @@
 
 Usage:
     python main.py <github_repo_url>
+    python main.py --zip <path_to_zip_file>
 
-Example:
+Examples:
     python main.py https://github.com/satyamk9git/dotnetgemini.git
+    python main.py --zip SAG.zip
+    python main.py --zip /path/to/MyApp.zip
 """
 
 import sys
@@ -25,26 +28,32 @@ APP_NAME = "dotnet_to_python_converter"
 USER_ID = "cli_user"
 
 
-async def run_conversion(repo_url: str):
+async def run_conversion(input_source: str, is_zip: bool = False):
     """Run the multi-agent conversion pipeline."""
 
-    # Extract repo name robustly
-    repo_url_clean = repo_url.rstrip("/")
-    if repo_url_clean.endswith(".git"):
-        repo_name = repo_url_clean[:-4].split("/")[-1]
+    # Derive repo name
+    if is_zip:
+        repo_name = os.path.splitext(os.path.basename(input_source))[0]
+        display_source = f"ZIP: {input_source}"
+        user_text = f"Convert this .NET ZIP file to Python: {input_source}"
     else:
-        repo_name = repo_url_clean.split("/")[-1]
+        repo_url_clean = input_source.rstrip("/")
+        repo_name = (
+            repo_url_clean[:-4].split("/")[-1]
+            if repo_url_clean.endswith(".git")
+            else repo_url_clean.split("/")[-1]
+        )
+        display_source = f"GitHub: {input_source}"
+        user_text = f"Convert this .NET repository to Python: {input_source}"
 
     print("=" * 60)
     print("  🔄 .NET → Python Multi-Agent Converter")
     print("  Powered by Google ADK")
     print("=" * 60)
-    print(f"\n  📦 Repository : {repo_url}")
-    print(f"  📂 Clone to   : git_clone_{repo_name}/")
-    print(f"  📂 Output to  : pycode_converted_{repo_name}/")
+    print(f"\n  📦 Source  : {display_source}")
+    print(f"  📂 Output  : pycode_converted_{repo_name}/")
     print()
 
-    # Initialize
     session_service = InMemorySessionService()
     runner = Runner(
         agent=root_agent,
@@ -56,23 +65,19 @@ async def run_conversion(repo_url: str):
         user_id=USER_ID,
     )
 
-    # Create the user message
     user_message = types.Content(
         role="user",
-        parts=[types.Part.from_text(
-            text=f"Convert this .NET repository to Python: {repo_url}"
-        )],
+        parts=[types.Part.from_text(text=user_text)],
     )
 
-    # Run the pipeline
     final_response = ""
     current_agent = ""
-    step_num = 0
     step_names = {
-        "RepoFetcherAgent": "Step 1: Cloning & Reading Repository",
-        "AnalyzerAgent": "Step 2: Analyzing Codebase",
-        "ConverterAgent": "Step 3: Converting to Python",
-        "ValidatorAgent": "Step 4: Saving Converted Files",
+        "RepoFetcherAgent":   "Step 1: Reading Source Files",
+        "AnalyzerAgent":      "Step 2: Analyzing Codebase",
+        "ConverterAgent":     "Step 3: Converting to Python",
+        "DocumentationAgent": "Step 4: Generating Documentation",
+        "ValidatorAgent":     "Step 5: Saving All Files",
     }
 
     async for event in runner.run_async(
@@ -83,7 +88,6 @@ async def run_conversion(repo_url: str):
         if hasattr(event, 'author') and event.author and event.author != current_agent:
             current_agent = event.author
             if current_agent in step_names:
-                step_num += 1
                 print(f"\n{'─' * 50}")
                 print(f"  🤖 {step_names[current_agent]}")
                 print(f"{'─' * 50}")
@@ -99,7 +103,6 @@ async def run_conversion(repo_url: str):
     print(f"{'=' * 60}")
 
     if final_response:
-        # Show a trimmed summary
         lines = final_response.strip().split("\n")
         if len(lines) > 20:
             print(f"\n📋 Summary (showing last 20 lines):")
@@ -111,9 +114,10 @@ async def run_conversion(repo_url: str):
     if os.path.exists(output_dir):
         files = os.listdir(output_dir)
         print(f"\n📁 Output directory: pycode_converted_{repo_name}/")
-        for f in files:
+        for f in sorted(files):
             size = os.path.getsize(os.path.join(output_dir, f))
-            print(f"   📄 {f} ({size} bytes)")
+            icon = "📝" if f.endswith(".md") else "📄"
+            print(f"   {icon} {f} ({size} bytes)")
     else:
         print(f"\n⚠️  Output directory not found. Check agent logs above.")
 
@@ -121,19 +125,44 @@ async def run_conversion(repo_url: str):
 
 
 def main():
+    # Parse arguments
     if len(sys.argv) < 2:
-        print("Usage: python main.py <github_repo_url>")
+        print("Usage:")
+        print("  python main.py <github_repo_url>")
+        print("  python main.py --zip <path_to_zip>")
         print()
-        print("Example:")
+        print("Examples:")
         print("  python main.py https://github.com/satyamk9git/dotnetgemini.git")
+        print("  python main.py --zip SAG.zip")
         sys.exit(1)
 
-    repo_url = sys.argv[1]
+    is_zip = False
+    input_source = ""
 
-    if not repo_url.startswith("http"):
-        print(f"❌ Error: '{repo_url}' doesn't look like a valid URL.")
-        print("   Expected: https://github.com/username/repo.git")
-        sys.exit(1)
+    if sys.argv[1] == "--zip":
+        if len(sys.argv) < 3:
+            print("❌ Error: Please provide a ZIP file path after --zip")
+            print("   Example: python main.py --zip SAG.zip")
+            sys.exit(1)
+        is_zip = True
+        input_source = sys.argv[2]
+
+        # Validate ZIP exists
+        if not os.path.exists(input_source):
+            print(f"❌ Error: ZIP file not found: '{input_source}'")
+            print(f"   Make sure the file is in: {os.getcwd()}")
+            sys.exit(1)
+
+        if not input_source.lower().endswith(".zip"):
+            print(f"⚠️  Warning: '{input_source}' doesn't end in .zip — proceeding anyway.")
+
+    else:
+        input_source = sys.argv[1]
+        if not input_source.startswith("http"):
+            print(f"❌ Error: '{input_source}' doesn't look like a valid URL.")
+            print("   For URLs : python main.py https://github.com/user/repo.git")
+            print("   For ZIPs : python main.py --zip myrepo.zip")
+            sys.exit(1)
 
     # Check API key
     load_dotenv()
@@ -141,7 +170,7 @@ def main():
         print("❌ Error: Set your GOOGLE_API_KEY in the .env file first!")
         sys.exit(1)
 
-    asyncio.run(run_conversion(repo_url))
+    asyncio.run(run_conversion(input_source, is_zip=is_zip))
 
 
 if __name__ == "__main__":
